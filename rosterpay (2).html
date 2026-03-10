@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RosterPay</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  body{font-family:'DM Sans',sans-serif;}
+  .fraunces{font-family:'Fraunces',serif;}
+  .fade-in{animation:fadeIn 0.3s ease forwards;}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
+  .slide-up{animation:slideUp 0.5s cubic-bezier(0.34,1.56,0.64,1) forwards;}
+  @keyframes slideUp{from{opacity:0;transform:translateY(28px) scale(0.97);}to{opacity:1;transform:translateY(0) scale(1);}}
+  input,select{-webkit-appearance:none;appearance:none;}
+  ::-webkit-scrollbar{width:5px;height:5px;}
+  ::-webkit-scrollbar-thumb{background:#f9a8d4;border-radius:3px;}
+  .grid-table{overflow-x:auto;}
+  .grid-table table{border-collapse:separate;border-spacing:0;}
+  .cell-input{width:68px;text-align:center;border:1px solid #e5e7eb;border-radius:8px;padding:4px 6px;font-size:12px;background:#f9fafb;}
+  .cell-input:focus{outline:none;border-color:#a78bfa;background:#fff;}
+  .notes-input{width:100%;border:1px solid #e5e7eb;border-radius:8px;padding:4px 8px;font-size:12px;background:#f9fafb;}
+  .notes-input:focus{outline:none;border-color:#f9a8d4;background:#fff;}
+  .spinner{display:inline-block;width:18px;height:18px;border:2px solid rgba(255,255,255,0.4);border-top-color:#fff;border-radius:50%;animation:spin 0.7s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+</style>
+</head>
+<body class="min-h-screen" style="background:linear-gradient(135deg,#fff0f5 0%,#f5f0ff 50%,#f0f8ff 100%)">
+<div id="app"></div>
+<script>
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 🔧 REPLACE THESE TWO VALUES WITH YOUR SUPABASE PROJECT DETAILS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+const SUPABASE_URL = 'https://bgtoujkkuxwqlohrtubr.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_M0dl8DgDDjgsLOYHEZdXeg_x7ISNnga';
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const DAYS=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+const COLORS=[
+  {bg:"#fce7f3",text:"#be185d",dot:"#f472b6",border:"#fbcfe8"},
+  {bg:"#ede9fe",text:"#6d28d9",dot:"#a78bfa",border:"#ddd6fe"},
+  {bg:"#dbeafe",text:"#1d4ed8",dot:"#60a5fa",border:"#bfdbfe"},
+  {bg:"#d1fae5",text:"#065f46",dot:"#34d399",border:"#a7f3d0"},
+  {bg:"#fef3c7",text:"#92400e",dot:"#fbbf24",border:"#fde68a"},
+  {bg:"#fee2e2",text:"#991b1b",dot:"#f87171",border:"#fecaca"},
+  {bg:"#e0e7ff",text:"#3730a3",dot:"#818cf8",border:"#c7d2fe"},
+  {bg:"#ccfbf1",text:"#134e4a",dot:"#2dd4bf",border:"#99f6e4"},
+];
+
+let S={
+  screen:'loading',
+  tab:'staff',
+  session:null,
+  bizId:null,
+  bizName:'',
+  staff:[],
+  roster:{},       // roster[day] = [{shiftId,staffId,start,end,notes}]
+  pastRosters:[],
+  loginError:'',
+  registerMode:false,
+  loading:false,
+  viewingPastRoster:null,
+  saveWeekModal:false,
+  toast:null,
+};
+
+// ── helpers ───────────────────────────────────────────────────
+function uid(){return crypto.randomUUID?crypto.randomUUID():'id_'+Date.now()+'_'+Math.random().toString(36).slice(2);}
+function calcH(s,e){
+  if(!s||!e)return 0;
+  const[sh,sm]=s.split(':').map(Number),[eh,em]=e.split(':').map(Number);
+  const d=(eh*60+em)-(sh*60+sm);return d>0?d/60:0;
+}
+function col(staffId){
+  const i=S.staff.findIndex(e=>e.id===staffId);
+  return COLORS[Math.abs(i)%COLORS.length];
+}
+function colSnap(staffId,staffArr){
+  const i=staffArr.findIndex(e=>e.id===staffId);
+  return COLORS[Math.abs(i)%COLORS.length];
+}
+function getSummary(staffArr,roster){
+  const map={};
+  staffArr.forEach(e=>{map[e.id]={...e,totalHours:0,totalPay:0};});
+  DAYS.forEach(day=>{
+    (roster[day]||[]).forEach(sh=>{
+      if(sh.staffId&&map[sh.staffId]){
+        const h=calcH(sh.start,sh.end);
+        map[sh.staffId].totalHours+=h;
+        map[sh.staffId].totalPay+=h*map[sh.staffId].rate;
+      }
+    });
+  });
+  return Object.values(map).filter(e=>e.totalHours>0);
+}
+function showToast(msg,type='success'){
+  S.toast={msg,type};render();
+  setTimeout(()=>{S.toast=null;render();},3000);
+}
+function setLoading(v){S.loading=v;render();}
+
+// ── SUPABASE AUTH ─────────────────────────────────────────────
+async function initAuth(){
+  const{data:{session}}=await sb.auth.getSession();
+  if(session){
+    S.session=session;
+    await loadBizProfile();
+  } else {
+    S.screen='login';
+  }
+  render();
+}
+
+async function loadBizProfile(){
+  const{data,error}=await sb.from('businesses').select('*').eq('user_id',S.session.user.id).single();
+  if(data){
+    S.bizId=data.id;
+    S.bizName=data.name;
+    await loadAllData();
+    S.screen='app';
+  } else {
+    // New user — needs to set business name
+    S.screen='setup';
+  }
+}
+
+async function loadAllData(){
+  await Promise.all([loadStaff(), loadRoster(), loadPastRosters()]);
+}
+
+async function loadStaff(){
+  const{data}=await sb.from('staff').select('*').eq('biz_id',S.bizId).order('created_at');
+  S.staff=data||[];
+}
+
+async function loadRoster(){
+  const{data}=await sb.from('shifts').select('*').eq('biz_id',S.bizId).is('past_roster_id',null);
+  const roster={};
+  DAYS.forEach(d=>{roster[d]=[];});
+  (data||[]).forEach(sh=>{
+    if(!roster[sh.day])roster[sh.day]=[];
+    roster[sh.day].push({shiftId:sh.id,staffId:sh.staff_id,start:sh.start_time||'',end:sh.end_time||'',notes:sh.notes||''});
+  });
+  S.roster=roster;
+}
+
+async function loadPastRosters(){
+  const{data}=await sb.from('past_rosters').select('*').eq('biz_id',S.bizId).order('created_at',{ascending:false});
+  S.pastRosters=data||[];
+}
+
+// ── AUTH ACTIONS ──────────────────────────────────────────────
+async function doAuth(){
+  const email=document.getElementById('auth-email').value.trim();
+  const pass=document.getElementById('auth-pass').value;
+  if(!email||!pass){S.loginError='Please enter your email and password.';render();return;}
+  setLoading(true);
+  S.loginError='';
+  if(S.registerMode){
+    const{data,error}=await sb.auth.signUp({email,password:pass});
+    if(error){S.loginError=error.message;setLoading(false);return;}
+    S.session=data.session;
+    if(data.session){
+      S.screen='setup';
+    } else {
+      S.loginError='Check your email to confirm your account, then sign in.';
+    }
+  } else {
+    const{data,error}=await sb.auth.signInWithPassword({email,password:pass});
+    if(error){S.loginError='Incorrect email or password.';setLoading(false);return;}
+    S.session=data.session;
+    await loadBizProfile();
+  }
+  setLoading(false);
+}
+
+async function doSetupBiz(){
+  const name=document.getElementById('biz-name-input').value.trim();
+  if(!name){return;}
+  setLoading(true);
+  const{data,error}=await sb.from('businesses').insert({name,user_id:S.session.user.id}).select().single();
+  if(error){showToast('Error saving business: '+error.message,'error');setLoading(false);return;}
+  S.bizId=data.id;
+  S.bizName=data.name;
+  S.staff=[];S.roster={};S.pastRosters=[];
+  DAYS.forEach(d=>{S.roster[d]=[];});
+  S.screen='app';
+  setLoading(false);
+}
+
+async function logout(){
+  await sb.auth.signOut();
+  S.session=null;S.bizId=null;S.bizName='';
+  S.staff=[];S.roster={};S.pastRosters=[];
+  S.screen='login';S.tab='staff';
+  render();
+}
+
+// ── STAFF ACTIONS ─────────────────────────────────────────────
+async function addStaff(){
+  const name=document.getElementById('new-name').value.trim();
+  const rate=parseFloat(document.getElementById('new-rate').value);
+  if(!name||!rate||rate<=0)return;
+  setLoading(true);
+  const{data,error}=await sb.from('staff').insert({biz_id:S.bizId,name,rate}).select().single();
+  if(error){showToast('Error: '+error.message,'error');}
+  else{S.staff.push(data);showToast(name+' added!');}
+  setLoading(false);
+}
+
+async function removeStaff(id){
+  if(!confirm('Remove this employee? Their shifts will also be deleted.'))return;
+  setLoading(true);
+  await sb.from('shifts').delete().eq('staff_id',id).eq('biz_id',S.bizId);
+  await sb.from('staff').delete().eq('id',id);
+  S.staff=S.staff.filter(e=>e.id!==id);
+  DAYS.forEach(d=>{S.roster[d]=(S.roster[d]||[]).filter(s=>s.staffId!==id);});
+  showToast('Employee removed.');
+  setLoading(false);
+}
+
+// ── SHIFT ACTIONS ─────────────────────────────────────────────
+async function quickAddShift(day,staffId){
+  const{data,error}=await sb.from('shifts').insert({biz_id:S.bizId,staff_id:staffId,day,start_time:'',end_time:'',notes:'',past_roster_id:null}).select().single();
+  if(error){showToast('Error: '+error.message,'error');return;}
+  if(!S.roster[day])S.roster[day]=[];
+  S.roster[day].push({shiftId:data.id,staffId,start:'',end:'',notes:''});
+  render();
+}
+
+async function removeShiftRow(day,shiftId){
+  await sb.from('shifts').delete().eq('id',shiftId);
+  S.roster[day]=(S.roster[day]||[]).filter(s=>s.shiftId!==shiftId);
+  render();
+}
+
+async function setShiftTime(day,shiftId,field,val){
+  const sh=(S.roster[day]||[]).find(s=>s.shiftId===shiftId);
+  if(!sh)return;
+  sh[field]=val;
+  const col=field==='start'?'start_time':'end_time';
+  await sb.from('shifts').update({[col]:val}).eq('id',shiftId);
+  render();
+}
+
+async function setShiftNotes(day,shiftId,val){
+  const sh=(S.roster[day]||[]).find(s=>s.shiftId===shiftId);
+  if(!sh)return;
+  sh.notes=val;
+  await sb.from('shifts').update({notes:val}).eq('id',shiftId);
+}
+
+async function clearWeek(){
+  if(!confirm('Clear all shifts for this week?'))return;
+  setLoading(true);
+  await sb.from('shifts').delete().eq('biz_id',S.bizId).is('past_roster_id',null);
+  DAYS.forEach(d=>{S.roster[d]=[];});
+  showToast('Week cleared.');
+  setLoading(false);
+}
+
+// ── PAST ROSTERS ──────────────────────────────────────────────
+async function confirmSave(){
+  const label=(document.getElementById('save-label').value||'').trim();
+  if(!label)return;
+  setLoading(true);
+  // Save snapshot
+  const staffSnap=JSON.stringify(S.staff);
+  const rosterSnap=JSON.stringify(S.roster);
+  const{data,error}=await sb.from('past_rosters').insert({
+    biz_id:S.bizId,label,
+    staff_snapshot:staffSnap,
+    roster_snapshot:rosterSnap,
+  }).select().single();
+  if(error){showToast('Error saving: '+error.message,'error');setLoading(false);return;}
+  S.pastRosters.unshift(data);
+  S.saveWeekModal=false;
+  S.tab='history';
+  showToast('Week saved as "'+label+'"!');
+  setLoading(false);
+}
+
+async function deletePast(id){
+  if(!confirm('Delete this saved roster?'))return;
+  await sb.from('past_rosters').delete().eq('id',id);
+  S.pastRosters=S.pastRosters.filter(p=>p.id!==id);
+  showToast('Roster deleted.');
+  render();
+}
+
+function viewPast(id){
+  const pr=S.pastRosters.find(p=>p.id===id);
+  if(!pr)return;
+  S.viewingPastRoster={
+    ...pr,
+    staffSnapshot:JSON.parse(pr.staff_snapshot),
+    roster:JSON.parse(pr.roster_snapshot),
+  };
+  render();
+}
+function closePast(){S.viewingPastRoster=null;render();}
+
+// ── CSV ───────────────────────────────────────────────────────
+function buildCSV(staffArr,roster){
+  const rows=[['Day','Employee','Rate ($/hr)','Start','End','Hours','Pay ($)','Notes']];
+  DAYS.forEach(day=>{
+    (roster[day]||[]).forEach(sh=>{
+      const emp=staffArr.find(e=>e.id===(sh.staffId||sh.staff_id));
+      if(!emp)return;
+      const hrs=calcH(sh.start||sh.start_time,sh.end||sh.end_time);
+      rows.push([day,emp.name,emp.rate.toFixed(2),sh.start||sh.start_time||'',sh.end||sh.end_time||'',hrs.toFixed(2),(hrs*emp.rate).toFixed(2),sh.notes||'']);
+    });
+  });
+  return rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+}
+function downloadCSV(csv,filename){
+  const clean=filename.replace(/[^a-z0-9_\-]/gi,'_')+'.csv';
+  try{
+    const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=url;a.download=clean;
+    document.body.appendChild(a);a.click();
+    setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(url);},200);
+  }catch(e){
+    window.open('data:text/csv;charset=utf-8,'+encodeURIComponent(csv),'_blank');
+  }
+}
+function exportCSV(){downloadCSV(buildCSV(S.staff,S.roster),S.bizName);}
+function exportPastCSV(id){
+  const pr=S.pastRosters.find(p=>p.id===id);
+  if(!pr)return;
+  downloadCSV(buildCSV(JSON.parse(pr.staff_snapshot),JSON.parse(pr.roster_snapshot)),pr.label);
+}
+
+// ── RENDER ────────────────────────────────────────────────────
+function render(){
+  const app=document.getElementById('app');
+  if(!app)return;
+  if(S.screen==='loading'){app.innerHTML=renderLoading('Starting up...');return;}
+  if(S.screen==='login'){app.innerHTML=renderLogin();return;}
+  if(S.screen==='setup'){app.innerHTML=renderSetup();return;}
+  app.innerHTML=renderApp();
+}
+
+function renderLoading(msg){
+  return '<div class="min-h-screen flex items-center justify-center" style="background:linear-gradient(135deg,#ffe8f0,#f0e8ff,#e8f4ff)">'
+  +'<div class="text-center"><div class="w-16 h-16 rounded-2xl mx-auto mb-4 flex items-center justify-center text-3xl shadow-lg" style="background:linear-gradient(135deg,#f9a8d4,#c084fc)">📋</div>'
+  +'<h1 class="fraunces text-2xl font-bold text-gray-800 mb-2">RosterPay</h1>'
+  +'<div class="flex items-center justify-center gap-2 text-gray-400 text-sm"><div class="spinner" style="border-top-color:#a78bfa;border-color:#e9d5ff"></div>'+msg+'</div>'
+  +'</div></div>';
+}
+
+function renderLogin(){
+  return '<div class="min-h-screen flex items-center justify-center p-4" style="background:linear-gradient(135deg,#ffe8f0,#f0e8ff,#e8f4ff)">'
+  +'<div class="slide-up bg-white/85 backdrop-blur-xl rounded-3xl p-10 w-full max-w-md shadow-2xl border border-white/70">'
+  +'<div class="text-center mb-8">'
+  +'<div class="w-16 h-16 rounded-2xl mx-auto mb-4 flex items-center justify-center text-3xl shadow-lg" style="background:linear-gradient(135deg,#f9a8d4,#c084fc)">📋</div>'
+  +'<h1 class="fraunces text-3xl font-bold text-gray-800">RosterPay</h1>'
+  +'<p class="text-gray-400 text-sm mt-1">Staff scheduling & pay management</p>'
+  +'</div>'
+  +'<div class="flex bg-gray-100 rounded-2xl p-1 mb-6">'
+  +'<button onclick="S.registerMode=false;S.loginError=\'\';render()" class="flex-1 py-2 rounded-xl text-sm font-medium transition-all '+(S.registerMode?'text-gray-500':'bg-white shadow text-gray-800')+'">Sign In</button>'
+  +'<button onclick="S.registerMode=true;S.loginError=\'\';render()" class="flex-1 py-2 rounded-xl text-sm font-medium transition-all '+(S.registerMode?'bg-white shadow text-gray-800':'text-gray-500')+'">Create Account</button>'
+  +'</div>'
+  +(S.loginError?'<div class="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-3 mb-4">'+S.loginError+'</div>':'')
+  +'<div class="space-y-3">'
+  +'<div><label class="text-xs font-medium text-gray-500 mb-1 block">Email Address</label>'
+  +'<input id="auth-email" type="email" placeholder="you@business.com" class="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-200 transition"/></div>'
+  +'<div><label class="text-xs font-medium text-gray-500 mb-1 block">Password</label>'
+  +'<input id="auth-pass" type="password" placeholder="••••••••" class="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-200 transition" onkeydown="if(event.key===\'Enter\')doAuth()"/></div>'
+  +'<button onclick="doAuth()" class="w-full py-3 rounded-xl text-sm font-semibold text-white shadow-md hover:shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2" style="background:linear-gradient(135deg,#f472b6,#a78bfa)">'
+  +(S.loading?'<div class="spinner"></div>':'')
+  +(S.registerMode?'Create Account':'Sign In')
+  +'</button></div>'
+  +(S.registerMode?'<p class="text-xs text-gray-400 text-center mt-4">You\'ll set your business name on the next screen</p>':'')
+  +'</div></div>';
+}
+
+function renderSetup(){
+  return '<div class="min-h-screen flex items-center justify-center p-4" style="background:linear-gradient(135deg,#ffe8f0,#f0e8ff,#e8f4ff)">'
+  +'<div class="slide-up bg-white/85 backdrop-blur-xl rounded-3xl p-10 w-full max-w-md shadow-2xl border border-white/70">'
+  +'<div class="text-center mb-8">'
+  +'<div class="text-4xl mb-3">🏢</div>'
+  +'<h2 class="fraunces text-2xl font-bold text-gray-800">Name Your Business</h2>'
+  +'<p class="text-gray-400 text-sm mt-2">This is how your account will be identified</p>'
+  +'</div>'
+  +'<div class="space-y-3">'
+  +'<input id="biz-name-input" type="text" placeholder="e.g. The Coffee House" class="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-200 transition" onkeydown="if(event.key===\'Enter\')doSetupBiz()"/>'
+  +'<button onclick="doSetupBiz()" class="w-full py-3 rounded-xl text-sm font-semibold text-white shadow-md hover:shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2" style="background:linear-gradient(135deg,#f472b6,#a78bfa)">'
+  +(S.loading?'<div class="spinner"></div> Saving...':'Get Started')
+  +'</button>'
+  +'</div></div></div>';
+}
+
+function renderApp(){
+  const tabs=[{id:'staff',icon:'👥',label:'Staff'},{id:'roster',icon:'📅',label:'Roster'},{id:'history',icon:'🕐',label:'Past Rosters'}];
+  let body='';
+  if(S.tab==='staff')body=renderStaff();
+  else if(S.tab==='roster')body=renderRoster();
+  else body=renderHistory();
+
+  const toast=S.toast?'<div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl text-sm font-medium text-white shadow-xl fade-in" style="background:'+(S.toast.type==='error'?'#ef4444':'linear-gradient(135deg,#34d399,#059669)')+'">'+S.toast.msg+'</div>':'';
+
+  return '<div class="min-h-screen">'
+  +'<div class="bg-white/80 backdrop-blur border-b border-rose-100 sticky top-0 z-20 shadow-sm">'
+  +'<div class="max-w-screen-xl mx-auto px-4 md:px-6 py-4 flex items-center justify-between gap-4 flex-wrap">'
+  +'<div class="flex items-center gap-3">'
+  +'<div class="w-9 h-9 rounded-xl flex items-center justify-center text-white font-bold text-lg shadow" style="background:linear-gradient(135deg,#f9a8d4,#c084fc)">R</div>'
+  +'<div><h1 class="fraunces text-xl font-bold text-gray-800">RosterPay</h1>'
+  +'<p class="text-xs text-gray-400"><span class="inline-block w-1.5 h-1.5 rounded-full bg-green-400 mr-1"></span>'+S.bizName+'</p></div>'
+  +'</div>'
+  +'<div class="flex items-center gap-3 flex-wrap">'
+  +(S.loading?'<div class="spinner" style="border-top-color:#a78bfa;border-color:#e9d5ff"></div>':'')
+  +'<div class="flex bg-pink-50 rounded-xl p-1 gap-0.5">'
+  +tabs.map(t=>'<button onclick="setTab(\''+t.id+'\')" class="px-4 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap '+(S.tab===t.id?'bg-white text-gray-800 shadow-sm':'text-gray-500 hover:text-gray-700')+'">'+t.icon+' '+t.label+'</button>').join('')
+  +'</div>'
+  +'<button onclick="logout()" class="text-sm text-gray-400 hover:text-gray-600 px-3 py-2 rounded-lg hover:bg-gray-100 transition">Sign out</button>'
+  +'</div></div></div>'
+  +'<div class="max-w-screen-xl mx-auto px-4 md:px-6 py-8">'+body+'</div>'
+  +'</div>'
+  +(S.saveWeekModal?renderSaveModal():'')
+  +(S.viewingPastRoster?renderPastModal():'')
+  +toast;
+}
+
+function setTab(t){S.tab=t;render();}
+function openSaveModal(){S.saveWeekModal=true;render();}
+function closeSaveModal(){S.saveWeekModal=false;render();}
+
+// ── STAFF TAB ─────────────────────────────────────────────────
+function renderStaff(){
+  const rows=S.staff.length===0
+    ?'<div class="py-16 text-center text-gray-400"><div class="text-4xl mb-3">👤</div><p class="text-sm">No employees yet.</p></div>'
+    :'<div class="divide-y divide-gray-50">'+S.staff.map((e,i)=>{
+        const c=COLORS[i%COLORS.length];
+        return '<div class="px-6 py-4 flex items-center gap-4 hover:bg-gray-50/60 transition group flex-wrap">'
+          +'<div class="w-10 h-10 rounded-full flex items-center justify-center font-semibold text-sm flex-shrink-0" style="background:'+c.bg+';color:'+c.text+'">'+e.name.charAt(0).toUpperCase()+'</div>'
+          +'<div class="flex-1"><p class="font-medium text-gray-800">'+e.name+'</p><p class="text-xs text-gray-400">$'+Number(e.rate).toFixed(2)+'/hr</p></div>'
+          +'<span class="px-3 py-1 rounded-full text-xs font-medium" style="background:'+c.bg+';color:'+c.text+'">$'+Number(e.rate).toFixed(2)+'/hr</span>'
+          +'<button onclick="removeStaff(\''+e.id+'\')" class="text-xs text-red-400 hover:text-red-600 px-3 py-1.5 rounded-lg hover:bg-red-50 transition opacity-0 group-hover:opacity-100">Remove</button>'
+          +'</div>';
+      }).join('')+'</div>';
+
+  return '<div class="space-y-6 fade-in">'
+  +'<div><h2 class="fraunces text-2xl font-bold text-gray-800">Staff Management</h2><p class="text-gray-500 text-sm mt-1">Add employees and their hourly rate</p></div>'
+  +'<div class="bg-white rounded-2xl border border-pink-100 shadow-sm p-6">'
+  +'<div class="flex gap-3 flex-wrap">'
+  +'<input id="new-name" type="text" placeholder="Employee name" class="flex-1 min-w-48 border border-gray-200 rounded-xl px-4 py-2.5 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-200 transition" onkeydown="if(event.key===\'Enter\')addStaff()"/>'
+  +'<div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>'
+  +'<input id="new-rate" type="number" min="0" step="0.5" placeholder="Rate/hr" class="border border-gray-200 rounded-xl pl-7 pr-4 py-2.5 text-sm w-32 bg-gray-50 focus:outline-none focus:ring-2 focus:ring-pink-200 transition" onkeydown="if(event.key===\'Enter\')addStaff()"/></div>'
+  +'<button onclick="addStaff()" class="px-6 py-2.5 rounded-xl text-sm font-semibold text-white shadow-sm hover:shadow-md active:scale-95 transition-all" style="background:linear-gradient(135deg,#f472b6,#a78bfa)">Add Employee</button>'
+  +'</div></div>'
+  +'<div class="bg-white rounded-2xl border border-purple-100 shadow-sm overflow-hidden">'
+  +'<div class="px-6 py-4 border-b border-gray-100"><h3 class="font-semibold text-gray-700">All Employees <span class="text-gray-400 font-normal text-sm">('+S.staff.length+')</span></h3></div>'
+  +rows+'</div></div>';
+}
+
+// ── ROSTER TAB ────────────────────────────────────────────────
+function renderRoster(){
+  const sum=getSummary(S.staff,S.roster);
+  const totalPay=sum.reduce((s,e)=>s+e.totalPay,0);
+  const hasShifts=DAYS.some(d=>(S.roster[d]||[]).some(sh=>sh.staffId));
+
+  if(S.staff.length===0){
+    return '<div class="fade-in bg-white rounded-2xl border-2 border-dashed border-purple-200 py-20 text-center text-gray-400">'
+      +'<div class="text-5xl mb-4">👥</div><p class="font-medium text-gray-500">Add staff first</p>'
+      +'<p class="text-sm mt-1">Go to the Staff tab to add employees</p></div>';
+  }
+
+  const dayHeaders=DAYS.map((day,di)=>{
+    const isWeekend=di>=5;
+    return '<th class="px-3 py-3 text-xs font-bold text-center whitespace-nowrap" style="background:'+(isWeekend?'#fffbeb':'#f5f3ff')+';color:'+(isWeekend?'#b45309':'#6d28d9')+';border-bottom:2px solid #ede9fe;min-width:140px">'
+      +day+(isWeekend?'<span class="ml-1 text-amber-400">☀</span>':'')+'</th>';
+  }).join('');
+
+  const staffRows=S.staff.map((emp,ei)=>{
+    const c=COLORS[ei%COLORS.length];
+    const nameCell='<td class="px-4 py-3 whitespace-nowrap align-top" style="background:'+c.bg+';border-right:2px solid '+c.border+';border-bottom:1px solid #f3f0ff">'
+      +'<div class="flex items-center gap-2">'
+      +'<div class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0" style="background:'+c.dot+';color:#fff">'+emp.name.charAt(0).toUpperCase()+'</div>'
+      +'<div><p class="font-semibold text-sm" style="color:'+c.text+'">'+emp.name+'</p>'
+      +'<p class="text-xs opacity-60" style="color:'+c.text+'">$'+Number(emp.rate).toFixed(2)+'/hr</p></div>'
+      +'</div></td>';
+
+    const dayCells=DAYS.map((day,di)=>{
+      const isWeekend=di>=5;
+      const cellBg=isWeekend?'#fffdf5':'#fff';
+      const dayShifts=(S.roster[day]||[]).filter(sh=>sh.staffId===emp.id);
+
+      let inner='';
+      if(dayShifts.length===0){
+        inner='<div class="flex items-center justify-center min-h-12 cursor-pointer group" onclick="quickAddShift(\''+day+'\',\''+emp.id+'\')">'
+          +'<span class="text-gray-200 group-hover:text-purple-300 transition text-2xl font-light leading-none">+</span></div>';
+      } else {
+        inner=dayShifts.map(sh=>{
+          const hrs=calcH(sh.start,sh.end);
+          const payStr=hrs>0?'<span class="text-xs font-semibold" style="color:'+c.text+'">'+hrs.toFixed(1)+'h · $'+(hrs*Number(emp.rate)).toFixed(2)+'</span>':'';
+          return '<div class="flex flex-col gap-1 p-1.5 rounded-lg mb-1 last:mb-0" style="background:'+c.bg+';border:1px solid '+c.border+'">'
+            +'<div class="flex items-center gap-1">'
+            +'<input type="time" value="'+(sh.start||'')+'" onchange="setShiftTime(\''+day+'\',\''+sh.shiftId+'\',\'start\',this.value)" class="cell-input flex-1" style="border-color:'+c.border+'"/>'
+            +'<span class="text-gray-400 text-xs">–</span>'
+            +'<input type="time" value="'+(sh.end||'')+'" onchange="setShiftTime(\''+day+'\',\''+sh.shiftId+'\',\'end\',this.value)" class="cell-input flex-1" style="border-color:'+c.border+'"/>'
+            +'<button onclick="removeShiftRow(\''+day+'\',\''+sh.shiftId+'\')" class="w-5 h-5 flex items-center justify-center rounded bg-red-50 text-red-400 hover:bg-red-100 transition text-xs flex-shrink-0">✕</button>'
+            +'</div>'
+            +'<div class="flex items-center gap-1">'
+            +'<input type="text" value="'+(sh.notes||'')+'" placeholder="notes..." onchange="setShiftNotes(\''+day+'\',\''+sh.shiftId+'\',this.value)" class="notes-input flex-1"/>'
+            +payStr+'</div></div>';
+        }).join('');
+        inner+='<div class="text-center mt-1"><button onclick="quickAddShift(\''+day+'\',\''+emp.id+'\')" class="text-xs text-purple-400 hover:text-purple-600 transition font-medium">+ add</button></div>';
+      }
+      return '<td class="px-2 py-2 align-top" style="background:'+cellBg+';border-bottom:1px solid #f3f0ff;border-right:1px solid #f3f0ff">'+inner+'</td>';
+    }).join('');
+
+    const empSum=sum.find(e=>e.id===emp.id);
+    const totalCell=empSum
+      ?'<td class="px-3 py-3 text-center whitespace-nowrap align-middle" style="background:'+c.bg+';border-bottom:1px solid #f3f0ff;border-left:2px solid '+c.border+'">'
+        +'<p class="text-xs font-semibold" style="color:'+c.text+'">'+empSum.totalHours.toFixed(1)+'h</p>'
+        +'<p class="text-sm font-bold" style="color:'+c.text+'">$'+empSum.totalPay.toFixed(2)+'</p></td>'
+      :'<td class="px-3 py-3 text-center text-xs text-gray-300 align-middle" style="background:#fafafa;border-bottom:1px solid #f3f0ff;border-left:2px solid #ede9fe">—</td>';
+
+    return '<tr>'+nameCell+dayCells+totalCell+'</tr>';
+  }).join('');
+
+  const saveBtn=hasShifts?'<button onclick="openSaveModal()" class="px-4 py-2 rounded-xl text-sm font-semibold text-white shadow-sm hover:shadow-md active:scale-95 transition-all" style="background:linear-gradient(135deg,#a78bfa,#818cf8)">💾 Save Week</button>':'';
+
+  return '<div class="space-y-5 fade-in">'
+  +'<div class="flex items-center justify-between flex-wrap gap-3">'
+  +'<div><h2 class="fraunces text-2xl font-bold text-gray-800">Weekly Roster</h2>'
+  +'<p class="text-gray-500 text-sm mt-1">Staff down the side · Days across the top · Click <strong>+</strong> in any cell to add a shift</p></div>'
+  +'<div class="flex gap-2 flex-wrap">'+saveBtn
+  +'<button onclick="clearWeek()" class="px-4 py-2 rounded-xl text-sm font-medium bg-white border border-rose-200 text-rose-500 hover:bg-rose-50 transition shadow-sm">🗑 Clear</button>'
+  +'<button onclick="exportCSV()" class="px-4 py-2 rounded-xl text-sm font-semibold text-white transition shadow-sm hover:shadow-md active:scale-95" style="background:linear-gradient(135deg,#2dd4bf,#60a5fa)">📥 Export CSV</button>'
+  +'</div></div>'
+  +'<div class="grid-table bg-white rounded-2xl border border-purple-100 shadow-sm overflow-hidden">'
+  +'<table class="w-full"><thead><tr>'
+  +'<th class="px-4 py-3 text-xs font-semibold text-gray-400 text-left" style="background:#fafafa;border-bottom:2px solid #ede9fe;min-width:150px">Staff</th>'
+  +dayHeaders
+  +'<th class="px-3 py-3 text-xs font-semibold text-gray-400 text-center whitespace-nowrap" style="background:#fafafa;border-bottom:2px solid #ede9fe;min-width:80px;border-left:2px solid #ede9fe">Total</th>'
+  +'</tr></thead><tbody>'+staffRows+'</tbody>'
+  +(sum.length>0?'<tfoot><tr><td colspan="'+(DAYS.length+2)+'" class="px-6 py-3 text-right" style="background:linear-gradient(to right,#fdf2f8,#f5f3ff);border-top:2px solid #ede9fe">'
+    +'<span class="font-semibold text-gray-700">Total Weekly Payroll: </span>'
+    +'<span class="text-xl font-bold" style="color:#7c3aed">$'+totalPay.toFixed(2)+'</span></td></tr></tfoot>':'')
+  +'</table></div></div>';
+}
+
+// ── HISTORY TAB ───────────────────────────────────────────────
+function renderHistory(){
+  if(S.pastRosters.length===0){
+    return '<div class="fade-in bg-white rounded-2xl border-2 border-dashed border-purple-200 py-20 text-center text-gray-400">'
+      +'<div class="text-5xl mb-4">🕐</div><p class="font-medium text-gray-500 mb-1">No saved rosters yet</p>'
+      +'<p class="text-sm">Go to Roster and click 💾 Save Week</p></div>';
+  }
+  return '<div class="space-y-5 fade-in">'
+  +'<div><h2 class="fraunces text-2xl font-bold text-gray-800">Past Rosters</h2><p class="text-gray-500 text-sm mt-1">Browse previously saved weeks</p></div>'
+  +'<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">'
+  +S.pastRosters.map(pr=>{
+    const staffSnap=JSON.parse(pr.staff_snapshot);
+    const rosterSnap=JSON.parse(pr.roster_snapshot);
+    const sum=getSummary(staffSnap,rosterSnap);
+    const totalPay=sum.reduce((s,e)=>s+e.totalPay,0);
+    const totalHrs=sum.reduce((s,e)=>s+e.totalHours,0);
+    const shiftCount=DAYS.reduce((s,d)=>s+(rosterSnap[d]||[]).filter(sh=>sh.staffId).length,0);
+    const dateStr=new Date(pr.created_at).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'});
+    return '<div class="bg-white rounded-2xl border border-purple-100 shadow-sm overflow-hidden hover:shadow-md transition">'
+      +'<div class="px-5 pt-5 pb-4">'
+      +'<div class="flex items-start justify-between gap-2 mb-3">'
+      +'<div><h3 class="font-semibold text-gray-800">'+pr.label+'</h3><p class="text-xs text-gray-400 mt-0.5">Saved '+dateStr+'</p></div>'
+      +'<span class="px-2 py-1 rounded-lg text-xs font-medium bg-purple-50 text-purple-600">'+shiftCount+' shift'+(shiftCount!==1?'s':'')+'</span>'
+      +'</div>'
+      +'<div class="flex gap-3">'
+      +'<div class="flex-1 bg-blue-50 rounded-xl px-3 py-2 text-center"><p class="text-xs text-blue-400 mb-0.5">Hours</p><p class="font-bold text-blue-600">'+totalHrs.toFixed(1)+'h</p></div>'
+      +'<div class="flex-1 bg-green-50 rounded-xl px-3 py-2 text-center"><p class="text-xs text-green-400 mb-0.5">Payroll</p><p class="font-bold text-green-600">$'+totalPay.toFixed(2)+'</p></div>'
+      +'</div>'
+      +'<div class="flex flex-wrap gap-1.5 mt-3">'
+      +sum.slice(0,4).map((e,i)=>{const c=COLORS[i%COLORS.length];return '<span class="px-2 py-0.5 rounded-full text-xs font-medium" style="background:'+c.bg+';color:'+c.text+'">'+e.name.split(' ')[0]+'</span>';}).join('')
+      +(sum.length>4?'<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-500">+'+(sum.length-4)+' more</span>':'')
+      +'</div></div>'
+      +'<div class="px-5 pb-4 flex gap-2">'
+      +'<button onclick="viewPast(\''+pr.id+'\')" class="flex-1 py-2 rounded-xl text-sm font-medium text-white active:scale-95 transition" style="background:linear-gradient(135deg,#f472b6,#a78bfa)">👁 View</button>'
+      +'<button onclick="exportPastCSV(\''+pr.id+'\')" class="px-4 py-2 rounded-xl text-sm font-medium bg-teal-50 text-teal-600 hover:bg-teal-100 transition">📥</button>'
+      +'<button onclick="deletePast(\''+pr.id+'\')" class="px-4 py-2 rounded-xl text-sm font-medium bg-red-50 text-red-400 hover:bg-red-100 transition">🗑</button>'
+      +'</div></div>';
+  }).join('')+'</div></div>';
+}
+
+// ── MODALS ────────────────────────────────────────────────────
+function renderSaveModal(){
+  const suggested='Week of '+new Date().toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'});
+  return '<div class="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4">'
+  +'<div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8">'
+  +'<div class="text-center mb-6"><div class="text-4xl mb-3">💾</div>'
+  +'<h3 class="fraunces text-xl font-bold text-gray-800">Save This Week</h3>'
+  +'<p class="text-gray-500 text-sm mt-1">Name this roster to find it later</p></div>'
+  +'<input id="save-label" type="text" value="'+suggested+'" class="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-purple-200 transition mb-4" onkeydown="if(event.key===\'Enter\')confirmSave()"/>'
+  +'<div class="flex gap-2">'
+  +'<button onclick="closeSaveModal()" class="flex-1 py-2.5 rounded-xl text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition">Cancel</button>'
+  +'<button onclick="confirmSave()" class="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white active:scale-95 transition flex items-center justify-center gap-2" style="background:linear-gradient(135deg,#a78bfa,#818cf8)">'
+  +(S.loading?'<div class="spinner"></div>':'')+'Save</button>'
+  +'</div></div></div>';
+}
+
+function renderPastModal(){
+  const pr=S.viewingPastRoster;
+  if(!pr)return '';
+  const staff=pr.staffSnapshot;
+  const sum=getSummary(staff,pr.roster);
+  const totalPay=sum.reduce((s,e)=>s+e.totalPay,0);
+  const dateStr=new Date(pr.created_at).toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'});
+  let rows='';
+  DAYS.forEach((day,di)=>{
+    const shifts=(pr.roster[day]||[]).filter(sh=>sh.staffId);
+    const isWeekend=di>=5;
+    if(!shifts.length){
+      rows+='<tr><td class="px-4 py-2 text-sm font-medium text-gray-500 whitespace-nowrap" style="background:'+(isWeekend?'#fffbeb':'#fafafa')+'">'+day+'</td><td colspan="3" class="px-4 py-2 text-xs text-gray-400 italic">No shifts</td></tr>';
+    } else {
+      shifts.forEach((sh,si)=>{
+        const emp=staff.find(e=>e.id===sh.staffId);
+        const hrs=calcH(sh.start,sh.end);
+        const c=emp?colSnap(emp.id,staff):COLORS[0];
+        rows+='<tr>'+(si===0?'<td rowspan="'+shifts.length+'" class="px-4 py-2 text-sm font-medium text-gray-500 whitespace-nowrap align-middle" style="background:'+(isWeekend?'#fffbeb':'#fafafa')+'">'+day+'</td>':'')
+          +'<td class="px-4 py-2"><div class="flex items-center gap-1.5"><div class="w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold" style="background:'+c.bg+';color:'+c.text+'">'+(emp?emp.name.charAt(0):'?')+'</div><span class="text-sm">'+( emp?emp.name:'Unknown')+'</span></div></td>'
+          +'<td class="px-4 py-2 text-xs text-gray-500 whitespace-nowrap">'+(sh.start&&sh.end?sh.start+' → '+sh.end:'—')+'</td>'
+          +'<td class="px-4 py-2 text-sm font-semibold whitespace-nowrap" style="color:'+(emp?c.text:'#9ca3af')+'">'+(emp&&hrs>0?hrs.toFixed(1)+'h · $'+(hrs*Number(emp.rate)).toFixed(2):'—')+'</td>'
+          +'</tr>';
+      });
+    }
+  });
+  return '<div class="fixed inset-0 bg-black/30 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">'
+  +'<div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl my-4">'
+  +'<div class="px-6 py-5 border-b border-gray-100 flex items-center justify-between gap-4 flex-wrap">'
+  +'<div><h3 class="fraunces text-xl font-bold text-gray-800">'+pr.label+'</h3><p class="text-xs text-gray-400 mt-0.5">'+dateStr+'</p></div>'
+  +'<div class="flex gap-2">'
+  +'<button onclick="exportPastCSV(\''+pr.id+'\')" class="px-4 py-2 rounded-xl text-sm font-medium bg-teal-50 text-teal-600 hover:bg-teal-100 transition">📥 Export CSV</button>'
+  +'<button onclick="closePast()" class="w-9 h-9 flex items-center justify-center rounded-xl bg-gray-100 hover:bg-gray-200 transition text-gray-500 font-bold">✕</button>'
+  +'</div></div>'
+  +'<div class="overflow-x-auto max-h-96 overflow-y-auto"><table class="w-full"><thead><tr>'
+  +'<th class="px-4 py-3 text-xs font-semibold text-gray-500 text-left bg-gray-50 border-b">Day</th>'
+  +'<th class="px-4 py-3 text-xs font-semibold text-gray-500 text-left bg-gray-50 border-b">Employee</th>'
+  +'<th class="px-4 py-3 text-xs font-semibold text-gray-500 text-left bg-gray-50 border-b">Time</th>'
+  +'<th class="px-4 py-3 text-xs font-semibold text-gray-500 text-left bg-gray-50 border-b">Pay</th>'
+  +'</tr></thead><tbody>'+rows+'</tbody></table></div>'
+  +(sum.length>0?'<div class="mx-6 my-5 rounded-2xl p-4" style="background:linear-gradient(135deg,#f5f3ff,#fdf2f8)">'
+    +'<div class="flex flex-wrap gap-3 mb-3">'+sum.map(e=>{const c=colSnap(e.id,staff);return '<div class="flex items-center gap-1.5"><div class="w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold" style="background:'+c.bg+';color:'+c.text+'">'+e.name.charAt(0)+'</div><span class="text-sm text-gray-700">'+e.name+'</span><span class="font-semibold text-sm" style="color:'+c.text+'">'+e.totalHours.toFixed(1)+'h · $'+e.totalPay.toFixed(2)+'</span></div>';}).join('')+'</div>'
+    +'<div class="border-t border-purple-200 pt-3 flex justify-between"><span class="font-semibold text-gray-700">Total Payroll</span><span class="text-xl font-bold" style="color:#7c3aed">$'+totalPay.toFixed(2)+'</span></div></div>':'')
+  +'</div></div>';
+}
+
+// ── BOOT ──────────────────────────────────────────────────────
+render();
+initAuth();
+</script>
+</body>
+</html>
